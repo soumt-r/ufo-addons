@@ -83,6 +83,7 @@ pub struct Gfx {
     pub rt: ID2D1DeviceContext,
     pub swap: IDXGISwapChain1,
     pub brush: ID2D1SolidColorBrush,
+    pub round_style: ID2D1StrokeStyle,
     pub adapter: Option<IDXGIAdapter3>,
     pub title: IDWriteTextFormat,
     pub headline: IDWriteTextFormat,
@@ -113,6 +114,45 @@ impl Gfx {
         unsafe {
             self.brush.SetColor(&color);
             self.rt.DrawLine(Vector2 { X: a.0, Y: a.1 }, Vector2 { X: b.0, Y: b.1 }, &self.brush, width, None);
+        }
+    }
+
+    pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, color: D2D1_COLOR_F) {
+        use windows_numerics::Vector2;
+        let e = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: radius, radiusY: radius };
+        unsafe {
+            self.brush.SetColor(&color);
+            self.rt.FillEllipse(&e, &self.brush);
+        }
+    }
+
+    pub fn stroke_circle(&self, cx: f32, cy: f32, radius: f32, width: f32, color: D2D1_COLOR_F) {
+        use windows_numerics::Vector2;
+        let e = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: radius, radiusY: radius };
+        unsafe {
+            self.brush.SetColor(&color);
+            self.rt.DrawEllipse(&e, &self.brush, width, None);
+        }
+    }
+
+    /// Smooth round-capped polyline (also draws a dot when `pts.len() == 1`).
+    pub fn polyline(&self, pts: &[(f32, f32)], width: f32, color: D2D1_COLOR_F) {
+        use windows_numerics::Vector2;
+        match pts {
+            [] => {}
+            &[(x, y)] => self.fill_circle(x, y, width / 2.0, color),
+            _ => unsafe {
+                self.brush.SetColor(&color);
+                for w in pts.windows(2) {
+                    self.rt.DrawLine(
+                        Vector2 { X: w[0].0, Y: w[0].1 },
+                        Vector2 { X: w[1].0, Y: w[1].1 },
+                        &self.brush,
+                        width,
+                        &self.round_style,
+                    );
+                }
+            },
         }
     }
 
@@ -321,6 +361,13 @@ unsafe fn make_gfx(hwnd: HWND, w: u32, h: u32) -> Gfx {
         rt.SetDpi(96.0, 96.0);
         rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         let brush = rt.CreateSolidColorBrush(&theme::rgb(theme::TEXT_PRIMARY), None).expect("brush");
+        let style_props = D2D1_STROKE_STYLE_PROPERTIES1 {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            ..Default::default()
+        };
+        let round_style = d2d.CreateStrokeStyle(&style_props, None).expect("CreateStrokeStyle").into();
         let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).expect("DWriteCreateFactory");
         let sans = pick_family(&dw, &[w!("Pretendard JP"), w!("Pretendard"), w!("Segoe UI")]);
         let mono = pick_family(&dw, &[w!("Cascadia Mono"), w!("Consolas"), w!("Segoe UI")]);
@@ -333,6 +380,7 @@ unsafe fn make_gfx(hwnd: HWND, w: u32, h: u32) -> Gfx {
             rt,
             swap,
             brush,
+            round_style,
             adapter,
         }
     }

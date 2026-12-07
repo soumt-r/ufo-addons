@@ -48,6 +48,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ufo-pad"
+version = "0.1.0"
+dependencies = [
+ "ufo-kit",
+ "windows",
+]
+
+[[package]]
 name = "ufo-perf"
 version = "0.1.0"
 dependencies = [

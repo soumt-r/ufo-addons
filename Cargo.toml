@@ -4,6 +4,7 @@ members = [
     "crates/ufo-kit",
     "crates/ufo-perf",
     "crates/ufo-clip",
+    "crates/ufo-pad",
 ]
 
 [workspace.package]
