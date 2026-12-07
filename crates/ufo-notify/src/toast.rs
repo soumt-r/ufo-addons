@@ -1,27 +1,22 @@
-//! Event-driven Windows toast notification capture via `SetWinEventHook` +
-//! `IUIAutomation` (works for unpackaged Win32 apps with zero extra crates).
+//! Zero-dependency Windows toast notification reader via `wpndatabase.db-wal`.
+//!
+//! Windows writes every toast notification (even during fullscreen VR games /
+//! Focus Assist) as plain UTF-8 `<toast>…</toast>` XML into
+//! `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db-wal`.
+//! We check `metadata()` once per second and read only newly appended bytes.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
-use std::time::{Duration, Instant};
+use std::fs::OpenOptions;
+use std::io::{Read, Seek, SeekFrom};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, SetWinEventHook, TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_TextControlTypeId, UnhookWinEvent,
-    HWINEVENTHOOK,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowRect, GetWindowTextW, PostMessageW, EVENT_OBJECT_SHOW, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WM_APP,
-};
 
-pub const WM_TOAST_ARRIVED: u32 = WM_APP + 1;
 pub const PAGE_SIZE: usize = 5;
 pub const MAX_NOTIFS: usize = 25;
 const DEDUP_WINDOW: Duration = Duration::from_secs(4);
-
-static TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
+const MAX_READ_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
@@ -88,108 +83,126 @@ pub fn now_hhmm() -> String {
     format!("{:02}:{:02}", t.wHour, t.wMinute)
 }
 
-/// Split raw UIA text lines extracted from a Windows toast into `(app, title, body)`.
-pub fn parse_toast_lines(lines: &[String]) -> Option<(String, String, String)> {
-    let clean: Vec<String> = lines.iter().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty()).collect();
-    match clean.as_slice() {
-        [] => None,
-        [only] => Some(("Notification".into(), only.clone(), String::new())),
-        [a, b] => Some((a.clone(), b.clone(), String::new())),
-        [a, b, rest @ ..] => Some((a.clone(), b.clone(), rest.join(" · "))),
-    }
-}
-
-fn is_toast_window(hwnd: HWND) -> bool {
-    let mut cls = [0u16; 64];
-    let n = unsafe { GetClassNameW(hwnd, &mut cls) };
-    if n <= 0 || String::from_utf16_lossy(&cls[..n as usize]) != "Windows.UI.Core.CoreWindow" {
-        return false;
-    }
-    let mut title_buf = [0u16; 128];
-    let tn = unsafe { GetWindowTextW(hwnd, &mut title_buf) };
-    let title = if tn > 0 { String::from_utf16_lossy(&title_buf[..tn as usize]) } else { String::new() };
-    let lower = title.to_lowercase();
-    let looks_like_toast = lower.contains("notification") || title.contains("알림") || title.contains("通知");
-    if !looks_like_toast {
-        return false;
-    }
-    let mut r = RECT::default();
-    if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
-        return false;
-    }
-    let (w, h) = (r.right - r.left, r.bottom - r.top);
-    w > 100 && w < 800 && h > 40 && h < 500
-}
-
-unsafe extern "system" fn win_event_cb(
-    _hook: HWINEVENTHOOK,
-    _event: u32,
-    hwnd: HWND,
-    id_object: i32,
-    _id_child: i32,
-    _thread: u32,
-    _time: u32,
-) {
-    if id_object != OBJID_WINDOW.0 || hwnd.0.is_null() {
-        return;
-    }
-    if is_toast_window(hwnd) {
-        let target = TARGET_HWND.load(Ordering::Relaxed);
-        if target != 0 {
-            unsafe {
-                let _ = PostMessageW(Some(HWND(target as *mut _)), WM_TOAST_ARRIVED, WPARAM(hwnd.0 as usize), LPARAM(0));
+fn decode_xml_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp + 1..];
+        if let Some(semi) = rest.find(';') {
+            let ent = &rest[..semi];
+            let decoded = match ent {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32),
+                _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &rest[semi + 1..];
+                continue;
             }
         }
+        out.push('&');
     }
+    out.push_str(rest);
+    out
 }
 
-pub struct Listener {
-    hook: Option<HWINEVENTHOOK>,
-    uia: Option<IUIAutomation>,
-}
+/// Extract `(app, title, body)` tuples from raw bytes containing `<toast>…</toast>` XML.
+pub fn extract_toasts(bytes: &[u8]) -> Vec<(String, String, String)> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = Vec::new();
+    let mut cursor = text.as_ref();
+    while let Some(start) = cursor.find("<toast") {
+        cursor = &cursor[start..];
+        let Some(end) = cursor.find("</toast>") else { break };
+        let xml = &cursor[..end + 8];
+        cursor = &cursor[end + 8..];
 
-impl Listener {
-    pub fn start(target_hwnd: HWND) -> Self {
-        TARGET_HWND.store(target_hwnd.0 as isize, Ordering::Relaxed);
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let uia: Option<IUIAutomation> = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
-            let hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(win_event_cb), 0, 0, WINEVENT_OUTOFCONTEXT);
-            Self { hook: (!hook.is_invalid()).then_some(hook), uia }
-        }
-    }
-
-    /// Extract visible text nodes from a toast window via UI Automation.
-    pub fn read_toast(&self, toast_hwnd: HWND) -> Option<(String, String, String)> {
-        let uia = self.uia.as_ref()?;
-        unsafe {
-            let root = uia.ElementFromHandle(toast_hwnd).ok()?;
-            let cond = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_TextControlTypeId.0)).ok()?;
-            let arr = root.FindAll(TreeScope_Descendants, &cond).ok()?;
-            let len = arr.Length().ok()?;
-            let mut lines = Vec::new();
-            for i in 0..len.min(12) {
-                if let Ok(el) = arr.GetElement(i) {
-                    if let Ok(name) = el.CurrentName() {
-                        let s = name.to_string();
-                        if !s.trim().is_empty() {
-                            lines.push(s);
-                        }
-                    }
-                }
+        let mut lines = Vec::new();
+        let mut scan = xml;
+        let mut app = String::from("Windows");
+        while let Some(ts) = scan.find("<text") {
+            scan = &scan[ts + 5..];
+            let Some(gt) = scan.find('>') else { break };
+            let attrs = &scan[..gt];
+            scan = &scan[gt + 1..];
+            let Some(te) = scan.find("</text>") else { break };
+            let raw = decode_xml_entities(&scan[..te]);
+            let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            scan = &scan[te + 7..];
+            if clean.is_empty() {
+                continue;
             }
-            parse_toast_lines(&lines)
-        }
-    }
-}
-
-impl Drop for Listener {
-    fn drop(&mut self) {
-        if let Some(h) = self.hook.take() {
-            unsafe {
-                let _ = UnhookWinEvent(h);
+            if attrs.contains("attribution") {
+                app = clean;
+            } else {
+                lines.push(clean);
             }
         }
+        match lines.as_slice() {
+            [] => {}
+            [title] => out.push((app, title.clone(), String::new())),
+            [title, rest @ ..] => out.push((app, title.clone(), rest.join(" · "))),
+        }
+    }
+    out
+}
+
+/// Watches `wpndatabase.db-wal` and yields newly appended toast notifications.
+pub struct WalWatcher {
+    path: PathBuf,
+    last_len: u64,
+    last_mtime: Option<SystemTime>,
+}
+
+impl WalWatcher {
+    pub fn new() -> Self {
+        let path = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join("Microsoft")
+            .join("Windows")
+            .join("Notifications")
+            .join("wpndatabase.db-wal");
+        let meta = std::fs::metadata(&path).ok();
+        let last_len = meta.as_ref().map_or(0, |m| m.len());
+        let last_mtime = meta.as_ref().and_then(|m| m.modified().ok());
+        Self { path, last_len, last_mtime }
+    }
+
+    /// Check `metadata()` first; read only newly appended bytes when changed.
+    pub fn poll(&mut self) -> Vec<(String, String, String)> {
+        let Ok(meta) = std::fs::metadata(&self.path) else { return Vec::new() };
+        let len = meta.len();
+        let mtime = meta.modified().ok();
+        if len == self.last_len && mtime == self.last_mtime {
+            return Vec::new();
+        }
+        // If WAL was checkpointed/truncated, scan from the start; otherwise read only the tail.
+        let start = if len < self.last_len { 0 } else { self.last_len };
+        let to_read = (len.saturating_sub(start)).min(MAX_READ_BYTES);
+        let seek_pos = len.saturating_sub(to_read);
+        self.last_len = len;
+        self.last_mtime = mtime;
+        if to_read == 0 {
+            return Vec::new();
+        }
+        // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE = 7
+        let Ok(mut f) = OpenOptions::new().read(true).share_mode(7).open(&self.path) else {
+            return Vec::new();
+        };
+        if f.seek(SeekFrom::Start(seek_pos)).is_err() {
+            return Vec::new();
+        }
+        let mut buf = vec![0u8; to_read as usize];
+        let Ok(n) = f.read(&mut buf) else { return Vec::new() };
+        extract_toasts(&buf[..n])
     }
 }
 
@@ -198,17 +211,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_toast_lines_handles_all_counts() {
-        assert_eq!(parse_toast_lines(&[]), None);
-        assert_eq!(parse_toast_lines(&["Hello".into()]), Some(("Notification".into(), "Hello".into(), String::new())));
-        assert_eq!(
-            parse_toast_lines(&["Discord".into(), "New message".into()]),
-            Some(("Discord".into(), "New message".into(), String::new()))
-        );
-        assert_eq!(
-            parse_toast_lines(&["Discord".into(), "#general".into(), "hello   there".into(), "second".into()]),
-            Some(("Discord".into(), "#general".into(), "hello there · second".into()))
-        );
+    fn extract_toasts_parses_xml_and_entities() {
+        let sample = b"junk<toast><visual><binding template=\"ToastText02\"><text id=\"1\">UFOverlay &amp; VR</text><text id=\"2\">Line &lt;1&gt;</text><text placement=\"attribution\">Discord</text></binding></visual></toast>tail";
+        let got = extract_toasts(sample);
+        assert_eq!(got, vec![("Discord".into(), "UFOverlay & VR".into(), "Line <1>".into())]);
     }
 
     #[test]

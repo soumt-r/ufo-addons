@@ -1,16 +1,18 @@
-//! UFO Notify — Event-driven Windows toast notification mirror for UFOverlay.
+//! UFO Notify — Ultra-lightweight Windows toast notification mirror for UFOverlay.
 //!
-//! Zero polling, zero idle CPU: hooks `EVENT_OBJECT_SHOW` for Windows toast
-//! windows and extracts app/title/body via UI Automation.
+//! Watches `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db-wal`
+//! once per second (metadata-only when idle; reads only newly appended bytes),
+//! so notifications are captured even during fullscreen VR / Focus Assist.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod toast;
 
-use toast::{Inbox, Listener, PAGE_SIZE, WM_TOAST_ARRIVED};
+use toast::{Inbox, WalWatcher, PAGE_SIZE};
 use ufo_kit::theme::{self, rgb, rgba};
-use ufo_kit::{Addon, Align, Ctx, Gfx, PointerEvent, PointerKind, WinLparam, WinWparam, WindowConfig, D2D_RECT_F};
-use windows::Win32::Foundation::HWND;
+use ufo_kit::{Addon, Align, Ctx, Gfx, PointerEvent, PointerKind, WindowConfig, D2D_RECT_F};
+
+const TIMER_POLL: usize = 1;
 
 const W: i32 = 460;
 const H: i32 = 446;
@@ -81,7 +83,7 @@ fn hit_test(x: f32, y: f32, visible: usize, offset: usize) -> Option<Hit> {
 #[derive(Default)]
 struct UfoNotify {
     inbox: Inbox,
-    listener: Option<Listener>,
+    watcher: Option<WalWatcher>,
     page: usize,
     wheel_acc: i32,
     hover: [Option<Hit>; 3],
@@ -123,17 +125,22 @@ impl UfoNotify {
 
 impl Addon for UfoNotify {
     fn on_init(&mut self, ctx: &mut Ctx) {
-        self.listener = Some(Listener::start(ctx.hwnd));
+        self.watcher = Some(WalWatcher::new());
+        ctx.set_timer(TIMER_POLL, 1000);
     }
 
-    fn on_raw_msg(&mut self, _ctx: &mut Ctx, msg: u32, wp: WinWparam, _lp: WinLparam) -> Option<bool> {
-        if msg != WM_TOAST_ARRIVED {
-            return None;
+    fn on_timer(&mut self, _ctx: &mut Ctx, id: usize) -> bool {
+        if id != TIMER_POLL {
+            return false;
         }
-        let toast_hwnd = HWND(wp.0 as *mut _);
-        let parsed = self.listener.as_ref().and_then(|l| l.read_toast(toast_hwnd));
-        let changed = parsed.is_some_and(|(app, title, body)| self.inbox.push(app, title, body, toast::now_hhmm()));
-        Some(changed)
+        let Some(w) = self.watcher.as_mut() else { return false };
+        let mut changed = false;
+        for (app, title, body) in w.poll() {
+            if self.inbox.push(app, title, body, toast::now_hhmm()) {
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn on_pointer(&mut self, _ctx: &mut Ctx, ev: PointerEvent) -> bool {
