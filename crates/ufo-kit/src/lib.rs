@@ -90,6 +90,7 @@ pub struct Gfx {
     pub body: IDWriteTextFormat,
     pub small: IDWriteTextFormat,
     pub value: IDWriteTextFormat,
+    pub big: IDWriteTextFormat,
 }
 
 impl Gfx {
@@ -377,6 +378,7 @@ unsafe fn make_gfx(hwnd: HWND, w: u32, h: u32) -> Gfx {
             body: text_format(&dw, sans, 400, 13.0),
             small: text_format(&dw, sans, 500, 11.5),
             value: text_format(&dw, mono, 600, 20.0),
+            big: text_format(&dw, mono, 700, 44.0),
             rt,
             swap,
             brush,

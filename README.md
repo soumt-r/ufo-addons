@@ -13,7 +13,8 @@ Every add-on follows UFOverlay's **stay light** philosophy:
 |---|---|---|
 | `crates/ufo-perf` | `UfoPerf.exe` | Ultra-lightweight CPU / RAM / GPU VRAM monitor with sparklines, compact mode, pause, and adjustable refresh interval |
 | `crates/ufo-clip` | `UfoClip.exe` | 100% event-driven clipboard text history & persistent paginated Saved snippets |
-| `crates/ufo-pad` | `UfoPad.exe` | Dual-hand laser whiteboard / quick memo with colors, eraser, brush size, and undo |
+| `crates/ufo-pad` | `UfoPad.exe` | Dual-hand laser whiteboard / quick memo with colors, eraser, horizontal mirror, brush size, and undo |
+| `crates/ufo-timer` | `UfoTimer.exe` | Ultra-lightweight VR countdown timer & stopwatch with presets, wheel adjustment, and built-in chime |
 
 ## Build & Install
 
