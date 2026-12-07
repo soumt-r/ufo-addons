@@ -1,0 +1,13 @@
+[package]
+name = "ufo-notify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "UfoNotify"
+path = "src/main.rs"
+
+[dependencies]
+ufo-kit.workspace = true
+windows.workspace = true

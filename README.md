@@ -15,6 +15,7 @@ Every add-on follows UFOverlay's **stay light** philosophy:
 | `crates/ufo-clip` | `UfoClip.exe` | 100% event-driven clipboard text history & persistent paginated Saved snippets |
 | `crates/ufo-pad` | `UfoPad.exe` | Dual-hand laser whiteboard / quick memo with colors, eraser, horizontal mirror, brush size, and undo |
 | `crates/ufo-timer` | `UfoTimer.exe` | Ultra-lightweight VR countdown timer & stopwatch with presets, wheel adjustment, and built-in chime |
+| `crates/ufo-notify` | `UfoNotify.exe` | Event-driven Windows toast notification mirror with unread tracking, pagination, and quick dismiss |
 
 ## Build & Install
 

@@ -9,7 +9,7 @@ pub mod theme;
 use std::cell::RefCell;
 
 use windows::core::{w, Interface, BOOL, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -18,7 +18,11 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -279,6 +283,47 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 
 fn wide_nul(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Check whether our parent process is `ufoverlay.exe`.
+fn launched_by_ufoverlay() -> bool {
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let my_pid = GetCurrentProcessId();
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut parent_pid = None;
+        let mut names: Vec<(u32, String)> = Vec::new();
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                if entry.th32ProcessID == my_pid {
+                    parent_pid = Some(entry.th32ParentProcessID);
+                }
+                names.push((entry.th32ProcessID, name));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        let Some(ppid) = parent_pid else { return false };
+        names.iter().any(|(pid, name)| *pid == ppid && name.eq_ignore_ascii_case("ufoverlay.exe"))
+    }
+}
+
+/// Ask before running standalone (off-screen add-ons are invisible without UFOverlay).
+fn confirm_standalone(title: &str) -> bool {
+    let body = format!(
+        "{title} is a UFOverlay add-on.\n\
+         Normally UFOverlay starts it automatically when enabled under Settings \u{2192} Add-ons. \
+         Without UFOverlay running, it will not appear anywhere on screen.\n\n\
+         Run it directly anyway?"
+    );
+    let body_w = wide_nul(&body);
+    let title_w = wide_nul(title);
+    let res = unsafe { MessageBoxW(None, PCWSTR(body_w.as_ptr()), PCWSTR(title_w.as_ptr()), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) };
+    res == IDYES
 }
 
 unsafe fn pick_family(dw: &IDWriteFactory, names: &[PCWSTR]) -> PCWSTR {
@@ -566,6 +611,10 @@ pub fn run<A: Addon + 'static>(cfg: WindowConfig, addon: A) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let onscreen = args.iter().any(|a| a == "--onscreen");
     let mouse_only = args.iter().any(|a| a == "--mouse-only");
+
+    if !onscreen && !launched_by_ufoverlay() && !confirm_standalone(cfg.title) {
+        return;
+    }
 
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
