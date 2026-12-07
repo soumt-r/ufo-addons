@@ -1,5 +1,7 @@
 //! Event-driven Win32 clipboard reader/writer and deduplicated text history.
 
+use std::path::{Path, PathBuf};
+
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -98,6 +100,96 @@ impl History {
         self.active = None;
         true
     }
+
+    pub fn contains(&self, raw: &str) -> bool {
+        self.items.iter().any(|e| e.raw == raw)
+    }
+
+    /// Toggle `raw` in a saved list (add if missing, remove if present).
+    pub fn toggle(&mut self, raw: String) -> bool {
+        if let Some(pos) = self.items.iter().position(|e| e.raw == raw) {
+            self.remove(pos);
+            return true;
+        }
+        self.push(raw)
+    }
+}
+
+pub fn saved_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("ufo_clip_saved.txt")))
+        .unwrap_or_else(|| PathBuf::from("ufo_clip_saved.txt"))
+}
+
+fn escape_line(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn unescape_line(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub fn encode_saved(items: &[Entry]) -> String {
+    let mut out = String::from("# UfoClip saved items\n");
+    for e in items {
+        out.push_str(&escape_line(&e.raw));
+        out.push('\n');
+    }
+    out
+}
+
+pub fn decode_saved(txt: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for line in txt.lines() {
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let raw = unescape_line(line);
+        if !raw.trim().is_empty() && !out.iter().any(|e: &Entry| e.raw == raw) {
+            out.push(Entry::new(raw));
+            if out.len() >= MAX_ITEMS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub fn load_saved(path: &Path) -> History {
+    let items = std::fs::read_to_string(path).map(|t| decode_saved(&t)).unwrap_or_default();
+    History { items, active: None }
+}
+
+pub fn save_saved(path: &Path, history: &History) {
+    let _ = std::fs::write(path, encode_saved(&history.items));
 }
 
 pub fn register_listener(hwnd: HWND) {
@@ -218,5 +310,12 @@ mod tests {
         assert_eq!(make_preview("  hello\r\n   world\t! "), "hello world !");
         let long = "a".repeat(80);
         assert!(make_preview(&long).ends_with('…'));
+    }
+
+    #[test]
+    fn saved_encode_decode_preserves_newlines_and_backslashes() {
+        let items = vec![Entry::new("line1\r\nline2\\path".into()), Entry::new("한글 스니펫".into())];
+        let back = decode_saved(&encode_saved(&items));
+        assert_eq!(back, items);
     }
 }
