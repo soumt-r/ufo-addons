@@ -9,7 +9,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 
 pub const WM_CLIPBOARDUPDATE: u32 = 0x031D;
-pub const MAX_ITEMS: usize = 6;
+pub const PAGE_SIZE: usize = 6;
+pub const MAX_RECENT: usize = 6;
+pub const MAX_SAVED: usize = 60;
 const CF_UNICODETEXT: u32 = 13;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,14 +53,24 @@ pub fn make_preview(raw: &str) -> String {
     out
 }
 
-#[derive(Default)]
 pub struct History {
     pub items: Vec<Entry>,
     /// Index currently matching the system clipboard (0 after a fresh copy/select).
     pub active: Option<usize>,
+    max_items: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new(MAX_RECENT)
+    }
 }
 
 impl History {
+    pub fn new(max_items: usize) -> Self {
+        Self { items: Vec::new(), active: None, max_items }
+    }
+
     /// Insert or promote `text` to the top. Returns true if history changed.
     pub fn push(&mut self, text: String) -> bool {
         if text.trim().is_empty() {
@@ -74,7 +86,7 @@ impl History {
             return true;
         }
         self.items.insert(0, Entry::new(text));
-        self.items.truncate(MAX_ITEMS);
+        self.items.truncate(self.max_items);
         self.active = Some(0);
         true
     }
@@ -175,7 +187,7 @@ pub fn decode_saved(txt: &str) -> Vec<Entry> {
         let raw = unescape_line(line);
         if !raw.trim().is_empty() && !out.iter().any(|e: &Entry| e.raw == raw) {
             out.push(Entry::new(raw));
-            if out.len() >= MAX_ITEMS {
+            if out.len() >= MAX_SAVED {
                 break;
             }
         }
@@ -185,7 +197,7 @@ pub fn decode_saved(txt: &str) -> Vec<Entry> {
 
 pub fn load_saved(path: &Path) -> History {
     let items = std::fs::read_to_string(path).map(|t| decode_saved(&t)).unwrap_or_default();
-    History { items, active: None }
+    History { items, active: None, max_items: MAX_SAVED }
 }
 
 pub fn save_saved(path: &Path, history: &History) {
@@ -281,11 +293,11 @@ mod tests {
         for i in 0..8 {
             assert!(h.push(format!("item {i}")));
         }
-        assert_eq!(h.items.len(), MAX_ITEMS);
+        assert_eq!(h.items.len(), MAX_RECENT);
         assert_eq!(h.items[0].raw, "item 7");
         // Promoting an older item moves it to the top without duplicating.
         assert!(h.push("item 4".into()));
-        assert_eq!(h.items.len(), MAX_ITEMS);
+        assert_eq!(h.items.len(), MAX_RECENT);
         assert_eq!(h.items[0].raw, "item 4");
         assert_eq!(h.active, Some(0));
         // Duplicate of top item is a no-op.
