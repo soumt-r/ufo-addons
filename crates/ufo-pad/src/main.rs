@@ -26,6 +26,7 @@ const SIZE_LABELS: [&str; 3] = ["S", "M", "L"];
 enum Hit {
     Color(usize),
     Eraser,
+    Mirror,
     Size,
     Undo,
     Clear,
@@ -45,6 +46,11 @@ fn color_rect(i: usize) -> D2D_RECT_F {
 fn eraser_rect() -> D2D_RECT_F {
     let x = PAD + 92.0 + PALETTE.len() as f32 * 32.0 + 4.0;
     D2D_RECT_F { left: x, top: PAD + 3.0, right: x + 52.0, bottom: PAD + BAR_H - 3.0 }
+}
+
+fn mirror_rect() -> D2D_RECT_F {
+    let er = eraser_rect();
+    D2D_RECT_F { left: er.right + 6.0, top: er.top, right: er.right + 44.0, bottom: er.bottom }
 }
 
 fn right_btn_rect(slot_from_right: usize) -> D2D_RECT_F {
@@ -75,6 +81,9 @@ fn hit_test(x: f32, y: f32) -> Option<Hit> {
     if contains(eraser_rect(), x, y) {
         return Some(Hit::Eraser);
     }
+    if contains(mirror_rect(), x, y) {
+        return Some(Hit::Mirror);
+    }
     if contains(right_btn_rect(2), x, y) {
         return Some(Hit::Size);
     }
@@ -91,6 +100,7 @@ struct UfoPad {
     board: Board,
     color_idx: usize,
     eraser: bool,
+    mirror: bool,
     size_idx: usize,
     hover: [Option<Hit>; 3],
     wheel_acc: i32,
@@ -98,11 +108,19 @@ struct UfoPad {
 
 impl Default for UfoPad {
     fn default() -> Self {
-        Self { board: Board::default(), color_idx: 0, eraser: false, size_idx: 1, hover: [None; 3], wheel_acc: 0 }
+        Self { board: Board::default(), color_idx: 0, eraser: false, mirror: false, size_idx: 1, hover: [None; 3], wheel_acc: 0 }
     }
 }
 
 impl UfoPad {
+    fn map_x(&self, x: f32) -> f32 {
+        if self.mirror {
+            W as f32 - x
+        } else {
+            x
+        }
+    }
+
     fn ink_color(&self) -> u32 {
         if self.eraser {
             theme::SURFACE_1
@@ -127,7 +145,8 @@ impl Addon for UfoPad {
         match ev.kind {
             PointerKind::Move => {
                 if self.board.active[p].is_some() {
-                    return self.board.push(p, ev.x, ev.y);
+                    let x = self.map_x(ev.x);
+                    return self.board.push(p, x, ev.y);
                 }
                 let h = hit_test(ev.x, ev.y);
                 std::mem::replace(&mut self.hover[p], h) != h
@@ -155,7 +174,8 @@ impl Addon for UfoPad {
                 match hit_test(ev.x, ev.y) {
                     Some(Hit::Canvas) => {
                         let (col, w) = (self.ink_color(), self.ink_width());
-                        self.board.begin(p, ev.x, ev.y, col, w);
+                        let x = self.map_x(ev.x);
+                        self.board.begin(p, x, ev.y, col, w);
                         true
                     }
                     Some(Hit::Color(i)) => {
@@ -165,6 +185,10 @@ impl Addon for UfoPad {
                     }
                     Some(Hit::Eraser) => {
                         self.eraser = !self.eraser;
+                        true
+                    }
+                    Some(Hit::Mirror) => {
+                        self.mirror = !self.mirror;
                         true
                     }
                     Some(Hit::Size) => {
@@ -217,6 +241,25 @@ impl Addon for UfoPad {
         }
         g.text_aligned("지우개", &g.small, er, rgb(if self.eraser { theme::ON_ACCENT } else { theme::TEXT_PRIMARY }), Align::Center);
 
+        // Mirror (horizontal flip) toggle
+        let mr = mirror_rect();
+        let mr_hover = self.hover.contains(&Some(Hit::Mirror));
+        g.fill_round_rect(
+            mr,
+            theme::RADIUS_SM,
+            rgb(if self.mirror {
+                theme::LAVENDER
+            } else if mr_hover {
+                theme::SURFACE_3
+            } else {
+                theme::SURFACE_2
+            }),
+        );
+        if mr_hover && !self.mirror {
+            g.stroke_round_rect(mr, theme::RADIUS_SM, 1.5, rgb(theme::FOCUS_RING));
+        }
+        g.text_aligned("⇄", &g.headline, mr, rgb(if self.mirror { theme::ON_ACCENT } else { theme::TEXT_PRIMARY }), Align::Center);
+
         // Right buttons: [S/M/L] [Undo] [Clear]
         let has_strokes = !self.board.is_empty();
         for (slot, hit, label, enabled) in [
@@ -253,11 +296,19 @@ impl Addon for UfoPad {
         // Clip strokes strictly to the canvas interior.
         let clip_r = D2D_RECT_F { left: cr.left + 2.0, top: cr.top + 2.0, right: cr.right - 2.0, bottom: cr.bottom - 2.0 };
         unsafe { g.rt.PushAxisAlignedClip(&clip_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        let draw_stroke = |st: &canvas::Stroke| {
+            if self.mirror {
+                let flipped: Vec<(f32, f32)> = st.pts.iter().map(|&(x, y)| (W as f32 - x, y)).collect();
+                g.polyline(&flipped, st.width, rgb(st.color));
+            } else {
+                g.polyline(&st.pts, st.width, rgb(st.color));
+            }
+        };
         for st in &self.board.done {
-            g.polyline(&st.pts, st.width, rgb(st.color));
+            draw_stroke(st);
         }
         for st in self.board.active.iter().flatten() {
-            g.polyline(&st.pts, st.width, rgb(st.color));
+            draw_stroke(st);
         }
         unsafe { g.rt.PopAxisAlignedClip() };
     }
