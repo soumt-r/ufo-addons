@@ -239,7 +239,7 @@ impl Addon for UfoPad {
         if er_hover && !self.eraser {
             g.stroke_round_rect(er, theme::RADIUS_SM, 1.5, rgb(theme::FOCUS_RING));
         }
-        g.text_aligned("지우개", &g.small, er, rgb(if self.eraser { theme::ON_ACCENT } else { theme::TEXT_PRIMARY }), Align::Center);
+        g.text_aligned("Erase", &g.small, er, rgb(if self.eraser { theme::ON_ACCENT } else { theme::TEXT_PRIMARY }), Align::Center);
 
         // Mirror (horizontal flip) toggle
         let mr = mirror_rect();
@@ -283,13 +283,7 @@ impl Addon for UfoPad {
         g.stroke_round_rect(inset, theme::RADIUS_MD - 0.5, 1.0, rgba(theme::HAIRLINE.0, theme::HAIRLINE.1));
 
         if self.board.is_empty() {
-            g.text_aligned(
-                "여기에 바로 필기하세요 (양손 동시 지원 · 우클릭 실행 취소)",
-                &g.body,
-                cr,
-                rgb(theme::TEXT_MUTED),
-                Align::Center,
-            );
+            g.text_aligned("Draw here (both hands supported · Right-click to undo)", &g.body, cr, rgb(theme::TEXT_MUTED), Align::Center);
             return;
         }
 

@@ -223,17 +223,17 @@ impl Addon for UfoTimer {
         g.text("UFO Timer", &g.title, title_r, rgb(theme::TEXT_PRIMARY));
 
         let status = if self.countdown.finished {
-            ("완료!", theme::ALERT)
+            ("Done!", theme::ALERT)
         } else if self.countdown.running || self.stopwatch.running {
-            ("실행 중", theme::MINT)
+            ("Running", theme::MINT)
         } else {
-            ("대기", theme::TEXT_MUTED)
+            ("Idle", theme::TEXT_MUTED)
         };
         let st_r = D2D_RECT_F { left: w - PAD - 90.0, top: PAD, right: w - PAD, bottom: PAD + HEADER_H };
         g.text_aligned(status.0, &g.small, st_r, rgb(status.1), Align::Right);
 
         // Mode tabs
-        for (m, label) in [(Mode::Timer, "타이머"), (Mode::Stopwatch, "스톱워치")] {
+        for (m, label) in [(Mode::Timer, "Timer"), (Mode::Stopwatch, "Stopwatch")] {
             let r = tab_rect(m);
             let on = self.mode == m;
             let hovered = self.hover.contains(&Some(Hit::Tab(m)));
@@ -305,7 +305,7 @@ impl Addon for UfoTimer {
             }
         } else {
             let hint_r = D2D_RECT_F { left: PAD, top: PRESETS_Y, right: w - PAD, bottom: PRESETS_Y + PRESETS_H };
-            g.text_aligned("시작 후 경과 시간 측정 · 우클릭 리셋", &g.small, hint_r, rgb(theme::TEXT_MUTED), Align::Center);
+            g.text_aligned("Track elapsed time · Right-click to reset", &g.small, hint_r, rgb(theme::TEXT_MUTED), Align::Center);
         }
 
         // Start/Pause & Reset buttons
@@ -316,11 +316,11 @@ impl Addon for UfoTimer {
         let sr = action_rect(false);
         let s_hover = self.hover.contains(&Some(Hit::StartPause));
         let (s_bg, s_fg, s_lbl) = if self.mode == Mode::Timer && self.countdown.finished {
-            (theme::MINT, theme::ON_ACCENT, "확인 / 리셋")
+            (theme::MINT, theme::ON_ACCENT, "OK / Reset")
         } else if running {
-            (theme::BULB, theme::ON_ACCENT, "일시정지")
+            (theme::BULB, theme::ON_ACCENT, "Pause")
         } else {
-            (theme::MINT, theme::ON_ACCENT, "시작")
+            (theme::MINT, theme::ON_ACCENT, "Start")
         };
         g.fill_round_rect(sr, ACTIONS_H / 2.0, rgb(s_bg));
         if s_hover {
@@ -334,7 +334,7 @@ impl Addon for UfoTimer {
         if r_hover {
             g.stroke_round_rect(rr, ACTIONS_H / 2.0, 1.5, rgb(theme::FOCUS_RING));
         }
-        g.text_aligned("리셋", &g.headline, rr, rgb(theme::TEXT_PRIMARY), Align::Center);
+        g.text_aligned("Reset", &g.headline, rr, rgb(theme::TEXT_PRIMARY), Align::Center);
     }
 }
 

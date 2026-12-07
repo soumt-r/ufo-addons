@@ -343,8 +343,8 @@ impl Addon for UfoClip {
 
         // Tabs: Recent (N/6) | Saved (M)
         for (t, label) in [
-            (Tab::Recent, format!("최근 ({}/{MAX_RECENT})", self.recent.items.len())),
-            (Tab::Saved, format!("★ 저장 ({})", self.saved.items.len())),
+            (Tab::Recent, format!("Recent ({}/{MAX_RECENT})", self.recent.items.len())),
+            (Tab::Saved, format!("★ Saved ({})", self.saved.items.len())),
         ] {
             let tr = tab_rect(t);
             let on = self.tab == t;
@@ -376,8 +376,8 @@ impl Addon for UfoClip {
             let empty_r = D2D_RECT_F { left: PAD, top: ROWS_Y, right: w - PAD, bottom: FOOTER_Y - 8.0 };
             g.fill_round_rect(empty_r, theme::RADIUS_MD, rgb(theme::SURFACE_1));
             let msg = match self.tab {
-                Tab::Recent => "복사(Ctrl+C)하면 여기에 기록됩니다",
-                Tab::Saved => "최근 탭에서 ☆를 눌러 자주 쓰는 문구를 저장하세요",
+                Tab::Recent => "Copy (Ctrl+C) to record items here",
+                Tab::Saved => "Star (☆) any item in Recent to save it",
             };
             g.text_aligned(msg, &g.body, empty_r, rgb(theme::TEXT_SECONDARY), Align::Center);
         } else {
@@ -465,7 +465,7 @@ impl Addon for UfoClip {
             g.text_aligned(&format!("{} / {pages}", self.saved_page + 1), &g.small, page_r, rgb(theme::TEXT_SECONDARY), Align::Center);
         } else {
             let hint_r = D2D_RECT_F { left: PAD, top: FOOTER_Y, right: w - PAD, bottom: FOOTER_Y + FOOTER_H };
-            g.text_aligned("클릭 복원 · ☆ 저장 · 우클릭 삭제", &g.small, hint_r, rgb(theme::TEXT_MUTED), Align::Center);
+            g.text_aligned("Click copy · ☆ save · Right-click delete", &g.small, hint_r, rgb(theme::TEXT_MUTED), Align::Center);
         }
     }
 }
