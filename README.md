@@ -1,0 +1,27 @@
+# ufo-addons
+
+Lightweight native add-ons for [UFOverlay](https://github.com/soumt-r/UFOverlay).
+
+Every add-on follows UFOverlay's **stay light** philosophy:
+- No web runtime, no Electron, no WebView2 — pure Win32 + Direct2D / DXGI flip-model.
+- Renders off-screen and redraws only when state changes.
+- Supports both-hand `UFOverlay.Pointer` input without touching the PC mouse or stealing game focus.
+
+## Add-ons
+
+| Crate | Binary | Description |
+|---|---|---|
+| `crates/ufo-perf` | `UfoPerf.exe` | Ultra-lightweight CPU / RAM / GPU VRAM monitor with sparklines, compact mode, pause, and adjustable refresh interval |
+
+## Build & Install
+
+```powershell
+cargo build --release
+# Copy target\release\UfoPerf.exe into <UFOverlay>\addons\
+```
+
+Test on the desktop without a headset:
+
+```powershell
+cargo run -p ufo-perf -- --onscreen
+```
