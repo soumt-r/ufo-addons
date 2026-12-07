@@ -12,6 +12,7 @@ Every add-on follows UFOverlay's **stay light** philosophy:
 | Crate | Binary | Description |
 |---|---|---|
 | `crates/ufo-perf` | `UfoPerf.exe` | Ultra-lightweight CPU / RAM / GPU VRAM monitor with sparklines, compact mode, pause, and adjustable refresh interval |
+| `crates/ufo-clip` | `UfoClip.exe` | 100% event-driven clipboard text history (last 6 items, tap to restore, right-click to delete) |
 
 ## Build & Install
 
