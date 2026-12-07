@@ -339,7 +339,8 @@ unsafe fn make_gfx(hwnd: HWND, w: u32, h: u32) -> Gfx {
 }
 
 fn draw_now() {
-    HOST.with_borrow_mut(|slot| {
+    HOST.with(|cell| {
+        let Ok(mut slot) = cell.try_borrow_mut() else { return };
         let Some(host) = slot.as_mut() else { return };
         host.ctx.dirty = false;
         let Some(g) = host.gfx.as_ref() else { return };
@@ -353,7 +354,8 @@ fn draw_now() {
 }
 
 fn dispatch_pointer(ev: PointerEvent) {
-    HOST.with_borrow_mut(|slot| {
+    HOST.with(|cell| {
+        let Ok(mut slot) = cell.try_borrow_mut() else { return };
         let Some(host) = slot.as_mut() else { return };
         if host.addon.on_pointer(&mut host.ctx, ev) {
             host.ctx.dirty = true;
@@ -453,10 +455,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_TIMER => {
-            HOST.with_borrow_mut(|slot| {
-                if let Some(host) = slot.as_mut() {
-                    if host.addon.on_timer(&mut host.ctx, wp.0) {
-                        host.ctx.dirty = true;
+            HOST.with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    if let Some(host) = slot.as_mut() {
+                        if host.addon.on_timer(&mut host.ctx, wp.0) {
+                            host.ctx.dirty = true;
+                        }
                     }
                 }
             });
@@ -468,9 +472,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let _ = BeginPaint(hwnd, &mut ps);
                 let _ = EndPaint(hwnd, &ps);
             }
-            HOST.with_borrow_mut(|slot| {
-                if let Some(host) = slot.as_mut() {
-                    host.ctx.dirty = true;
+            HOST.with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    if let Some(host) = slot.as_mut() {
+                        host.ctx.dirty = true;
+                    }
                 }
             });
             return LRESULT(0);
@@ -486,7 +492,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         _ => {
-            let handled = HOST.with_borrow_mut(|slot| {
+            // Re-entrant Win32 messages (e.g. WM_DESTROYCLIPBOARD during EmptyClipboard)
+            // arrive while HOST is already borrowed; fall through safely to DefWindowProcW.
+            let handled = HOST.with(|cell| {
+                let mut slot = cell.try_borrow_mut().ok()?;
                 let host = slot.as_mut()?;
                 let dirty = host.addon.on_raw_msg(&mut host.ctx, msg, wp, lp)?;
                 if dirty {
